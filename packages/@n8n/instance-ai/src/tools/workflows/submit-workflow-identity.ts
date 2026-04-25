@@ -42,19 +42,22 @@ export type SubmitExecute = (input: SubmitWorkflowInput) => Promise<SubmitWorkfl
  * Exposed separately from the tool factory so it can be unit-tested without
  * constructing a Mastra tool or a sandbox workspace.
  */
-function buildIdentityKey(resolvedPath: string, projectId: string | undefined): string {
-	return JSON.stringify([projectId ?? null, resolvedPath]);
+function buildIdentityKey(resolvedPath: string, projectId: string): string {
+	return JSON.stringify([projectId, resolvedPath]);
 }
 
 export function wrapSubmitExecuteWithIdentity(
 	underlying: SubmitExecute,
 	resolvePath: (rawFilePath: string | undefined) => string,
+	resolveProjectId: (projectId: string | undefined) => string | Promise<string> = (projectId) =>
+		projectId ?? 'personal',
 ): SubmitExecute {
 	const pending = new Map<string, Promise<string>>();
 
 	return async (input) => {
 		const resolvedPath = resolvePath(input.filePath);
-		const identityKey = buildIdentityKey(resolvedPath, input.projectId);
+		const projectId = await resolveProjectId(input.projectId);
+		const identityKey = buildIdentityKey(resolvedPath, projectId);
 		const existing = pending.get(identityKey);
 
 		if (existing) {
@@ -122,8 +125,11 @@ export function createIdentityEnforcedSubmitWorkflowTool(args: {
 		throw new Error('createSubmitWorkflowTool returned a tool without an execute handler');
 	}
 
-	const wrappedExecute = wrapSubmitExecuteWithIdentity(underlyingExecute, (rawFilePath) =>
-		resolveSandboxWorkflowFilePath(rawFilePath, args.root),
+	const wrappedExecute = wrapSubmitExecuteWithIdentity(
+		underlyingExecute,
+		(rawFilePath) => resolveSandboxWorkflowFilePath(rawFilePath, args.root),
+		(projectId) =>
+			args.context.workflowService.resolveCreateProjectId?.(projectId) ?? projectId ?? 'personal',
 	);
 
 	return createTool({
