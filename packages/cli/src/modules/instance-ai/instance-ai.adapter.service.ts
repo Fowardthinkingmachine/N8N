@@ -361,6 +361,10 @@ export class InstanceAiAdapterService {
 				return toWorkflowJSON(wf, { redactParameters });
 			},
 
+			async resolveCreateProjectId(projectId?: string) {
+				return await resolveProjectId(['workflow:create'], projectId);
+			},
+
 			async createFromWorkflowJSON(json: WorkflowJSON, options?: { projectId?: string }) {
 				assertNotReadOnly();
 				const projectId = await resolveProjectId(['workflow:create'], options?.projectId);
