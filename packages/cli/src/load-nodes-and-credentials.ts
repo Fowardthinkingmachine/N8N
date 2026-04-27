@@ -721,6 +721,10 @@ export class LoadNodesAndCredentials {
 		// Handle both credential types by extracting the actual ICredentialType
 		const credentialType = 'type' in credential ? credential.type : credential;
 
+		if (credentialType.__skipHttpRequestDomainRestrictions === true) {
+			return false;
+		}
+
 		return (
 			credentialType.authenticate !== undefined ||
 			credentialType.genericAuth === true ||
