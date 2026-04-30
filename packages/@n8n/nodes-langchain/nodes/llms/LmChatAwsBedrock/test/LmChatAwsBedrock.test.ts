@@ -8,6 +8,7 @@ import {
 import { createMockExecuteFunction } from 'n8n-nodes-base/test/nodes/Helpers';
 import type { INode, ISupplyDataFunctions } from 'n8n-workflow';
 
+import { resolveAwsCredentials } from '../../../../utils/aws';
 import { LmChatAwsBedrock } from '../LmChatAwsBedrock.node';
 
 jest.mock('@aws-sdk/client-bedrock-runtime');
@@ -20,12 +21,26 @@ jest.mock('@n8n/ai-utilities', () => ({
 	N8nLlmTracing: jest.fn(),
 	getNodeProxyAgent: jest.fn(),
 }));
+jest.mock('../../../../utils/aws', () => ({
+	awsNodeCredentials: [],
+	awsNodeAuthOptions: { displayName: '', name: 'authentication', type: 'options', default: 'iam' },
+	resolveAwsCredentials: jest.fn(),
+}));
 
 const MockedBedrockRuntimeClient = jest.mocked(BedrockRuntimeClient);
 const MockedChatBedrockConverse = jest.mocked(ChatBedrockConverse);
 const MockedN8nLlmTracing = jest.mocked(N8nLlmTracing);
 const mockedMakeN8nLlmFailedAttemptHandler = jest.mocked(makeN8nLlmFailedAttemptHandler);
 const mockedGetNodeProxyAgent = jest.mocked(getNodeProxyAgent);
+const mockedResolveAwsCredentials = jest.mocked(resolveAwsCredentials);
+
+const defaultResolvedCredentials = {
+	region: 'us-east-1',
+	credentials: {
+		accessKeyId: 'test-key',
+		secretAccessKey: 'test-secret',
+	},
+};
 
 describe('LmChatAwsBedrock', () => {
 	let node: LmChatAwsBedrock;
@@ -40,22 +55,12 @@ describe('LmChatAwsBedrock', () => {
 		parameters: {},
 	};
 
-	const defaultCredentials = {
-		region: 'us-east-1',
-		secretAccessKey: 'test-secret',
-		accessKeyId: 'test-key',
-		sessionToken: '',
-	};
-
-	const setupMockContext = (overrides: { credentials?: Record<string, unknown> } = {}) => {
+	const setupMockContext = () => {
 		mockContext = createMockExecuteFunction<ISupplyDataFunctions>(
 			{},
 			mockNode,
 		) as jest.Mocked<ISupplyDataFunctions>;
 
-		mockContext.getCredentials = jest
-			.fn()
-			.mockResolvedValue(overrides.credentials ?? defaultCredentials);
 		mockContext.getNode = jest.fn().mockReturnValue(mockNode);
 		mockContext.getNodeParameter = jest.fn();
 
@@ -64,6 +69,7 @@ describe('LmChatAwsBedrock', () => {
 		mockedGetNodeProxyAgent.mockReturnValue(undefined);
 		MockedBedrockRuntimeClient.mockImplementation(() => ({}) as BedrockRuntimeClient);
 		MockedChatBedrockConverse.mockImplementation(() => ({}) as unknown as ChatBedrockConverse);
+		mockedResolveAwsCredentials.mockResolvedValue(defaultResolvedCredentials);
 
 		return mockContext;
 	};
@@ -84,6 +90,7 @@ describe('LmChatAwsBedrock', () => {
 
 			await node.supplyData.call(ctx, 0);
 
+			expect(mockedResolveAwsCredentials).toHaveBeenCalledWith(ctx, 0);
 			expect(MockedBedrockRuntimeClient).toHaveBeenCalledWith(
 				expect.objectContaining({ region: 'us-east-1' }),
 			);
@@ -165,6 +172,75 @@ describe('LmChatAwsBedrock', () => {
 					maxTokens: 1000,
 				}),
 			);
+		});
+
+		it('should pass resolved credentials to BedrockRuntimeClient', async () => {
+			const ctx = setupMockContext();
+			mockedResolveAwsCredentials.mockResolvedValueOnce({
+				region: 'us-west-2',
+				credentials: {
+					accessKeyId: 'assumed-access-key',
+					secretAccessKey: 'assumed-secret',
+					sessionToken: 'assumed-token',
+				},
+			});
+			ctx.getNodeParameter = jest.fn().mockImplementation((paramName: string) => {
+				if (paramName === 'model') return 'amazon.nova-pro-v1:0';
+				if (paramName === 'options') return {};
+				return undefined;
+			});
+
+			await node.supplyData.call(ctx, 0);
+
+			expect(MockedBedrockRuntimeClient).toHaveBeenCalledWith(
+				expect.objectContaining({
+					region: 'us-west-2',
+					credentials: {
+						accessKeyId: 'assumed-access-key',
+						secretAccessKey: 'assumed-secret',
+						sessionToken: 'assumed-token',
+					},
+				}),
+			);
+		});
+
+		it('should extract region from ARN overriding credential region', async () => {
+			const ctx = setupMockContext();
+			mockedResolveAwsCredentials.mockResolvedValueOnce({
+				region: 'us-west-2',
+				credentials: {
+					accessKeyId: 'assumed-access-key',
+					secretAccessKey: 'assumed-secret',
+					sessionToken: 'assumed-token',
+				},
+			});
+			ctx.getNodeParameter = jest.fn().mockImplementation((paramName: string) => {
+				if (paramName === 'model')
+					return 'arn:aws:bedrock:eu-central-1:123456789012:inference-profile/eu.amazon.nova-pro-v1:0';
+				if (paramName === 'options') return {};
+				return undefined;
+			});
+
+			await node.supplyData.call(ctx, 0);
+
+			expect(MockedBedrockRuntimeClient).toHaveBeenCalledWith(
+				expect.objectContaining({ region: 'eu-central-1' }),
+			);
+			expect(MockedChatBedrockConverse).toHaveBeenCalledWith(
+				expect.objectContaining({ region: 'eu-central-1' }),
+			);
+		});
+
+		it('should propagate errors from credential resolution', async () => {
+			const ctx = setupMockContext();
+			mockedResolveAwsCredentials.mockRejectedValueOnce(new Error('STS AssumeRole failed'));
+			ctx.getNodeParameter = jest.fn().mockImplementation((paramName: string) => {
+				if (paramName === 'model') return 'amazon.nova-pro-v1:0';
+				if (paramName === 'options') return {};
+				return undefined;
+			});
+
+			await expect(node.supplyData.call(ctx, 0)).rejects.toThrow('STS AssumeRole failed');
 		});
 	});
 });
