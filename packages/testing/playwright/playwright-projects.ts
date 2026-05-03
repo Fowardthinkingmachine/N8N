@@ -63,6 +63,9 @@ export const BENCHMARK_BASE_CONFIG: N8NConfig = {
 	postgres: true,
 	resourceQuota: BENCHMARK_MAIN_RESOURCES,
 	workerResourceQuota: BENCHMARK_WORKER_RESOURCES,
+	// Distribute load across all mains. UI tests stick to the default `first`
+	// policy so debugging hits a single predictable backend.
+	lbPolicy: 'round_robin',
 	env: {
 		N8N_METRICS_INCLUDE_MESSAGE_EVENT_BUS_METRICS: 'true',
 	},
