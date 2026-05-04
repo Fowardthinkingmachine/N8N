@@ -270,12 +270,13 @@ Two options:
   The static key is used for all requests — no pairing/session upgrade.
 - **Dynamic (pairing → session key)**:
   1. `POST /instance-ai/gateway/create-link` (requires session auth) →
-     returns `{ token, command }`. The token is a **one-time pairing token**
-     (5-min TTL).
+     returns `{ token, command, expiresAt, ttlSeconds }`. The token is a
+     **one-time pairing token** (5-min TTL).
   2. Daemon calls `POST /instance-ai/gateway/init` with the pairing token →
      server consumes the token and returns `{ ok: true, sessionKey }`.
   3. All subsequent requests (SSE, response) use the **session key** instead
-     of the consumed pairing token.
+     of the consumed pairing token. Session keys have an absolute expiry and
+     are rotated on reconnect when the rotation window has elapsed.
 
 ```
 create-link → pairingToken (5 min TTL, single-use)
@@ -289,6 +290,8 @@ create-link → pairingToken (5 min TTL, single-use)
 
 This prevents token replay: the pairing token is visible in terminal output
 and `ps aux`, but it becomes useless after the first successful `init` call.
+The setup UI shows the token expiry and suggests a leading space for shells
+that support omitting commands from history.
 All key comparisons use `timingSafeEqual()` to prevent timing attacks.
 
 ---
@@ -338,11 +341,12 @@ are client-agnostic.
 | Read-only | No write methods on interface |
 | File size | 512 KB max per read |
 | Line limits | 200 default, 500 max per read |
-| Binary detection | Null-byte check in first 8 KB |
+| Binary detection | Null-byte, UTF-8, and control-character checks |
 | Directory containment | `path.resolve()` + `fs.realpath()` when basePath is set |
+| Directory exclusions | Read/search/list/tree reject excluded path segments |
 | Auth | Timing-safe key comparison (`timingSafeEqual()`) |
 | Pairing token | One-time use, 5-min TTL, consumed on init |
-| Session key | Server-issued, replaces pairing token after init |
+| Session key | Server-issued, expires absolutely, rotates on reconnect |
 | Request timeout | 30s per gateway round-trip |
 | Keep-alive | 15s ping interval to detect stale connections |
 
