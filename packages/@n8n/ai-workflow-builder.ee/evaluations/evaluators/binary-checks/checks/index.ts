@@ -19,6 +19,7 @@ import {
 	validRequiredParameters,
 	vectorStoreHasEmbeddings,
 } from './validation-checks';
+import { workflowActuallyChanged } from './workflow-actually-changed';
 
 export const DETERMINISTIC_CHECKS: BinaryCheck[] = [
 	hasNodes,
@@ -39,4 +40,5 @@ export const DETERMINISTIC_CHECKS: BinaryCheck[] = [
 	validOptionsValues,
 	noInvalidFromAi,
 	toolsHaveParameters,
+	workflowActuallyChanged,
 ];
