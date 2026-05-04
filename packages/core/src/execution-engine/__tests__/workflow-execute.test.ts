@@ -179,7 +179,7 @@ describe('WorkflowExecute', () => {
 				const executionData = await workflowExecute.run({ workflow: workflowInstance });
 
 				const result = await waitPromise.promise;
-
+				console.log(result);
 				// Check if the data from WorkflowExecute is identical to data received
 				// by the webhooks
 				expect(executionData).toEqual(result);
@@ -200,7 +200,6 @@ describe('WorkflowExecute', () => {
 						return toMap.map((data) => data!.map((entry) => entry.json));
 					});
 
-					// expect(resultData).toEqual(testData.output.nodeData[nodeName]);
 					expect(resultData).toEqual(testData.output.nodeData[nodeName]);
 				}
 
@@ -1599,10 +1598,13 @@ describe('WorkflowExecute', () => {
 
 			expect(nodeSuccessData[0]).toEqual([
 				{
-					json: { additionalData: 'preserved', error: 'Test error' },
+					json: { additionalData: 'preserved', error: 'Test error', execution_status: 'success' },
 					pairedItem: { item: 0, input: 0 },
 				},
-				{ json: { regularData: 'success' }, pairedItem: { item: 1, input: 0 } },
+				{
+					json: { regularData: 'success', execution_status: 'success' },
+					pairedItem: { item: 1, input: 0 },
+				},
 			]);
 			expect(nodeSuccessData[1]).toEqual([]);
 		});
@@ -1629,10 +1631,25 @@ describe('WorkflowExecute', () => {
 						error: 'Error occurred',
 						message: 'Error details',
 						someData: 'test',
+						execution_status: 'error',
 					},
 					pairedItem: { item: 0, input: 0 },
 				},
 			]);
+		});
+
+		test('should not overwrite existing execution_status field', () => {
+			const nodeSuccessData: INodeExecutionData[][] = [
+				[
+					{
+						json: { execution_status: 'custom_value', regularData: 'test' },
+						pairedItem: { item: 0, input: 0 },
+					},
+				],
+			];
+
+			workflowExecute.handleNodeErrorOutput(workflow, executionData, nodeSuccessData, 0);
+			expect(nodeSuccessData[0][0].json.execution_status).toBe('custom_value');
 		});
 
 		test('should preserve pairedItem data when routing errors', () => {
@@ -1653,13 +1670,55 @@ describe('WorkflowExecute', () => {
 			expect(nodeSuccessData[0]).toEqual([]);
 			expect(nodeSuccessData[1]).toEqual([
 				{
-					json: { someData: 'test', error: 'Test error' },
+					json: { someData: 'test', error: 'Test error', execution_status: 'error' },
 					pairedItem: [
 						{ item: 0, input: 0 },
 						{ item: 1, input: 1 },
 					],
 				},
 			]);
+		});
+
+		test('should not overwrite execution_status from paired item data', () => {
+			const nodeSuccessData: INodeExecutionData[][] = [
+				[
+					{
+						json: { error: 'Test error' },
+						pairedItem: { item: 0, input: 0 },
+					},
+				],
+			];
+
+			const customRunExecutionData = createRunExecutionData({
+				resultData: {
+					runData: {
+						previousNode: [
+							{
+								data: {
+									main: [[{ json: { execution_status: 'custom_value' } }]],
+								},
+								source: [],
+								startTime: 0,
+								executionIndex: 0,
+								executionTime: 0,
+							},
+						],
+					},
+				},
+			});
+
+			const customWorkflowExecute = new WorkflowExecute(
+				mock<IWorkflowExecuteAdditionalData>({
+					webhookWaitingBaseUrl: 'http://localhost:5678/webhook-waiting',
+					formWaitingBaseUrl: 'http://localhost:5678/form-waiting',
+				}),
+				'manual',
+				customRunExecutionData,
+			);
+
+			customWorkflowExecute.handleNodeErrorOutput(workflow, executionData, nodeSuccessData, 0);
+
+			expect(nodeSuccessData[1][0].json.execution_status).toBe('custom_value');
 		});
 
 		test('should route multiple error items correctly', () => {
@@ -1681,11 +1740,11 @@ describe('WorkflowExecute', () => {
 			expect(nodeSuccessData[1]).toEqual([]);
 			expect(nodeSuccessData[0]).toEqual([
 				{
-					json: { error: 'Error 1', data: 'preserved1' },
+					json: { error: 'Error 1', data: 'preserved1', execution_status: 'success' },
 					pairedItem: { item: 0, input: 0 },
 				},
 				{
-					json: { error: 'Error 2', data: 'preserved2' },
+					json: { error: 'Error 2', data: 'preserved2', execution_status: 'success' },
 					pairedItem: { item: 1, input: 0 },
 				},
 			]);
@@ -1709,7 +1768,7 @@ describe('WorkflowExecute', () => {
 			expect(nodeSuccessData[0]).toEqual([]);
 			expect(nodeSuccessData[1]).toEqual([
 				{
-					json: { someData: 'test', error: 'Test error' },
+					json: { someData: 'test', error: 'Test error', execution_status: 'error' },
 					pairedItem: [
 						{ item: 0, input: 0 },
 						{ item: 1, input: 1 },
@@ -1727,8 +1786,44 @@ describe('WorkflowExecute', () => {
 
 			expect(nodeSuccessData[0]).toEqual([]);
 			expect(nodeSuccessData[1]).toEqual([
-				{ json: {}, error: { message: 'Test error' } as NodeApiError },
+				{ json: { execution_status: 'error' }, error: { message: 'Test error' } as NodeApiError },
 			]);
+		});
+
+		test('should tag execution_status as "error" on error items', () => {
+			const nodeSuccessData: INodeExecutionData[][] = [
+				[
+					{
+						json: { error: 'Test error' },
+						pairedItem: { item: 0, input: 0 },
+					},
+					{
+						json: { regularData: 'success' },
+						pairedItem: { item: 1, input: 0 },
+					},
+				],
+			];
+
+			workflowExecute.handleNodeErrorOutput(workflow, executionData, nodeSuccessData, 0);
+
+			expect(nodeSuccessData[0][0].json.execution_status).toBe('success');
+			expect(nodeSuccessData[1][0].json.execution_status).toBe('error');
+		});
+
+		test('should tag execution_status as "success" when no error items exist', () => {
+			const nodeSuccessData: INodeExecutionData[][] = [
+				[
+					{
+						json: { regularData: 'all good' },
+						pairedItem: { item: 0, input: 0 },
+					},
+				],
+			];
+
+			workflowExecute.handleNodeErrorOutput(workflow, executionData, nodeSuccessData, 0);
+
+			expect(nodeSuccessData[0][0].json.execution_status).toBe('success');
+			expect(nodeSuccessData[1]).toHaveLength(0);
 		});
 	});
 

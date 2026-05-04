@@ -2558,35 +2558,51 @@ export class WorkflowExecute {
 								? item.pairedItem[0]
 								: item.pairedItem
 							: undefined;
-
 					if (executionData.source === null || pairedItemData === undefined) {
-						// Source data is missing for some reason so we can not figure out the item
-						errorItems.push(item);
+						errorItems.push({
+							...item,
+							json: {
+								...item.json,
+								...(!('execution_status' in item.json) && { execution_status: 'error' }),
+							},
+						});
 					} else {
 						const pairedItemInputIndex = pairedItemData.input || 0;
-
 						const sourceData = executionData.source[NodeConnectionTypes.Main][pairedItemInputIndex];
-
 						const constPairedItem = dataProxy.$getPairedItem(
 							sourceData!.previousNode,
 							sourceData,
 							pairedItemData,
 						);
-
 						if (constPairedItem === null) {
-							errorItems.push(item);
-						} else {
 							errorItems.push({
 								...item,
 								json: {
-									...constPairedItem.json,
 									...item.json,
+									...(!('execution_status' in item.json) && { execution_status: 'error' }),
+								},
+							});
+						} else {
+							const pairedJson = constPairedItem.json ?? {};
+							errorItems.push({
+								...item,
+								json: {
+									...pairedJson,
+									...item.json,
+									...(!('execution_status' in item.json) &&
+										!('execution_status' in pairedJson) && { execution_status: 'error' }),
 								},
 							});
 						}
 					}
 				} else {
-					successItems.push(item);
+					successItems.push({
+						...item,
+						json: {
+							...item.json,
+							...(!('execution_status' in item.json) && { execution_status: 'success' }),
+						},
+					});
 				}
 			}
 
