@@ -129,6 +129,7 @@ export {
 	applyPlannedTaskPermissions,
 	PLANNED_TASK_PERMISSION_OVERRIDES,
 } from './planned-tasks/planned-task-permissions';
+export type { PlannedHandoff, PlannedHandoffKind } from './agent/handoff';
 export type {
 	InstanceAiContext,
 	InstanceAiWorkflowService,

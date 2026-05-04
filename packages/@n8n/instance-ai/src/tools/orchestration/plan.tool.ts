@@ -3,6 +3,7 @@ import { taskListSchema } from '@n8n/api-types';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 
+import { DELEGATE_DEFAULT_INSTRUCTIONS } from '../../agent/handoff';
 import type { OrchestrationContext, PlannedTask } from '../../types';
 
 const plannedTaskSchema = z.object({
@@ -22,6 +23,84 @@ const plannedTaskSchema = z.object({
 		.optional()
 		.describe('Existing workflow ID to modify (build-workflow tasks only)'),
 });
+
+type PlanToolTask = z.infer<typeof plannedTaskSchema>;
+
+function toPlannedTask(task: PlanToolTask): PlannedTask {
+	switch (task.kind) {
+		case 'delegate':
+			return {
+				id: task.id,
+				title: task.title,
+				kind: 'delegate',
+				deps: task.deps,
+				...(task.tools ? { tools: task.tools } : {}),
+				handoff: {
+					taskKey: task.id,
+					kind: 'delegate',
+					input: {
+						role: task.title,
+						instructions: DELEGATE_DEFAULT_INSTRUCTIONS,
+						goal: task.spec,
+						toolNames: task.tools ?? [],
+					},
+				},
+			};
+		case 'build-workflow':
+			return {
+				id: task.id,
+				title: task.title,
+				kind: 'build-workflow',
+				deps: task.deps,
+				...(task.tools ? { tools: task.tools } : {}),
+				handoff: {
+					taskKey: task.id,
+					kind: 'build-workflow',
+					input: {
+						goal: task.spec,
+						workflowId: task.workflowId,
+						workItemId: `wi_${task.id}`,
+						sandboxMode: true,
+					},
+				},
+			};
+		case 'manage-data-tables':
+			return {
+				id: task.id,
+				title: task.title,
+				kind: 'manage-data-tables',
+				deps: task.deps,
+				...(task.tools ? { tools: task.tools } : {}),
+				handoff: {
+					taskKey: task.id,
+					kind: 'manage-data-tables',
+					input: { goal: task.spec },
+				},
+			};
+		case 'research':
+			return {
+				id: task.id,
+				title: task.title,
+				kind: 'research',
+				deps: task.deps,
+				...(task.tools ? { tools: task.tools } : {}),
+				handoff: {
+					taskKey: task.id,
+					kind: 'research',
+					input: { goal: task.title, constraints: task.spec },
+				},
+			};
+		case 'checkpoint':
+			return {
+				id: task.id,
+				title: task.title,
+				kind: 'checkpoint',
+				spec: task.spec,
+				deps: task.deps,
+				...(task.tools ? { tools: task.tools } : {}),
+			};
+	}
+}
 
 const planInputSchema = z.object({
 	tasks: z.array(plannedTaskSchema).min(1).describe('Dependency-aware execution plan'),
@@ -166,7 +245,7 @@ export function createPlanTool(context: OrchestrationContext) {
 			if (isFirstCall) {
 				await context.plannedTaskService.createPlan(
 					context.threadId,
-					input.tasks as PlannedTask[],
+					input.tasks.map(toPlannedTask),
 					{
 						planRunId: context.runId,
 						messageGroupId: context.messageGroupId,

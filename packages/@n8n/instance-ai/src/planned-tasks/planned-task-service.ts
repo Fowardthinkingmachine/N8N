@@ -1,3 +1,4 @@
+import type { SubAgentOutcome } from '../agent/handoff';
 import type { PlannedTaskStorage } from '../storage/planned-task-storage';
 import type {
 	CheckpointSettleResult,
@@ -169,7 +170,7 @@ export class PlannedTaskCoordinator implements PlannedTaskService {
 	async markSucceeded(
 		threadId: string,
 		taskId: string,
-		update: { result?: string; outcome?: Record<string, unknown>; finishedAt?: number },
+		update: { result?: string; outcome?: SubAgentOutcome; finishedAt?: number },
 	): Promise<PlannedTaskGraph | null> {
 		return await this.storage.update(threadId, (graph) =>
 			updateTaskRecord(graph, taskId, (task) => ({

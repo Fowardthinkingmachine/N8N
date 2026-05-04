@@ -1,3 +1,4 @@
+import type { PlannedHandoff, PlannedHandoffKind } from '../../agent/handoff';
 import type { PlannedTaskStorage } from '../../storage/planned-task-storage';
 import type { PlannedTask, PlannedTaskGraph, PlannedTaskRecord } from '../../types';
 import { PlannedTaskCoordinator } from '../planned-task-service';
@@ -11,15 +12,69 @@ function makeStorage(): jest.Mocked<PlannedTaskStorage> {
 	} as unknown as jest.Mocked<PlannedTaskStorage>;
 }
 
+function makeHandoff(id: string, kind: PlannedHandoffKind = 'build-workflow'): PlannedHandoff {
+	switch (kind) {
+		case 'delegate':
+			return {
+				taskKey: id,
+				kind,
+				input: {
+					role: 'worker',
+					instructions: 'do stuff',
+					goal: 'do stuff',
+					toolNames: ['nodes'],
+				},
+			};
+		case 'build-workflow':
+			return {
+				taskKey: id,
+				kind,
+				input: {
+					goal: 'Build a workflow',
+					workItemId: `wi_${id}`,
+					sandboxMode: true,
+				},
+			};
+		case 'manage-data-tables':
+			return {
+				taskKey: id,
+				kind,
+				input: { goal: 'Create a table' },
+			};
+		case 'research':
+			return {
+				taskKey: id,
+				kind,
+				input: { goal: 'Research this' },
+			};
+	}
+}
+
 function makeTask(overrides: Partial<PlannedTask> = {}): PlannedTask {
+	const id = overrides.id ?? 'task-1';
+	if (overrides.kind === 'checkpoint') {
+		return {
+			id,
+			title: 'Test task',
+			kind: 'checkpoint',
+			spec: 'Verify the workflow',
+			deps: [],
+			...overrides,
+		} as PlannedTask;
+	}
+	const kind =
+		overrides.kind ??
+		('handoff' in overrides ? overrides.handoff?.kind : undefined) ??
+		'build-workflow';
 	return {
-		id: 'task-1',
+		id,
 		title: 'Test task',
-		kind: 'build-workflow',
+		kind,
 		deps: [],
-		spec: 'Build a workflow',
+		handoff:
+			'handoff' in overrides && overrides.handoff ? overrides.handoff : makeHandoff(id, kind),
 		...overrides,
-	};
+	} as PlannedTask;
 }
 
 function makeGraph(overrides: Partial<PlannedTaskGraph> = {}): PlannedTaskGraph {
@@ -32,15 +87,32 @@ function makeGraph(overrides: Partial<PlannedTaskGraph> = {}): PlannedTaskGraph 
 }
 
 function makeTaskRecord(overrides: Partial<PlannedTaskRecord> = {}): PlannedTaskRecord {
+	const id = overrides.id ?? 'task-1';
+	if (overrides.kind === 'checkpoint') {
+		return {
+			id,
+			title: 'Test task',
+			kind: 'checkpoint',
+			spec: 'Verify the workflow',
+			deps: [],
+			status: 'planned',
+			...overrides,
+		} as PlannedTaskRecord;
+	}
+	const kind =
+		overrides.kind ??
+		('handoff' in overrides ? overrides.handoff?.kind : undefined) ??
+		'build-workflow';
 	return {
-		id: 'task-1',
+		id,
 		title: 'Test task',
-		kind: 'build-workflow',
+		kind,
 		deps: [],
-		spec: 'Build a workflow',
+		handoff:
+			'handoff' in overrides && overrides.handoff ? overrides.handoff : makeHandoff(id, kind),
 		status: 'planned',
 		...overrides,
-	};
+	} as PlannedTaskRecord;
 }
 
 describe('PlannedTaskCoordinator', () => {
@@ -100,7 +172,22 @@ describe('PlannedTaskCoordinator', () => {
 		});
 
 		it('throws when delegate task has no tools', async () => {
-			const tasks = [makeTask({ id: 'a', kind: 'delegate', tools: [] })];
+			const tasks = [
+				makeTask({
+					id: 'a',
+					tools: [],
+					handoff: {
+						taskKey: 'a',
+						kind: 'delegate',
+						input: {
+							role: 'worker',
+							instructions: 'do stuff',
+							goal: 'do stuff',
+							toolNames: [],
+						},
+					},
+				}),
+			];
 
 			await expect(
 				coordinator.createPlan('thread-1', tasks, { planRunId: 'run-1' }),

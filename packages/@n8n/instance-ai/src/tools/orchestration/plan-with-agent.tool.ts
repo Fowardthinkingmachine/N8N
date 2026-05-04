@@ -31,6 +31,12 @@ import {
 	traceSubAgentTools,
 	withTraceRun,
 } from './tracing-utils';
+import {
+	renderHandoff,
+	type HandoffRenderers,
+	type PlannerHandoffInput,
+	type SubAgentHandoff,
+} from '../../agent/handoff';
 import { registerWithMastra } from '../../agent/register-with-mastra';
 import { MAX_STEPS } from '../../constants/max-steps';
 import { createLlmStepTraceHooks } from '../../runtime/resumable-stream-executor';
@@ -42,6 +48,26 @@ import { createTemplatesTool } from '../templates.tool';
 /** Number of recent thread messages to include as planner context. */
 const MESSAGE_HISTORY_COUNT = 5;
 
+interface FormattedMessage {
+	role: 'user' | 'assistant';
+	content: string;
+}
+
+function renderPlannerTask(input: PlannerHandoffInput): string {
+	return formatMessagesForBriefing(
+		input.recentMessages.map((message) => ({
+			role: message.role,
+			content: message.text,
+		})),
+		input.guidance,
+		input.timeZone,
+	);
+}
+
+const plannerRenderers: HandoffRenderers<Extract<SubAgentHandoff, { kind: 'planner' }>> = {
+	buildTaskBlock: (h) => renderPlannerTask(h.input),
+};
+
 /** Read-only discovery tools the planner gets from domainTools. */
 const PLANNER_DOMAIN_TOOL_NAMES = ['nodes', 'credentials', 'data-tables', 'workflows', 'ask-user'];
 
@@ -51,11 +77,6 @@ const PLANNER_RESEARCH_TOOL_NAMES = ['research'];
 // ---------------------------------------------------------------------------
 // Message history retrieval
 // ---------------------------------------------------------------------------
-
-interface FormattedMessage {
-	role: string;
-	content: string;
-}
 
 /** Extract plain text from Mastra memory content (string, array of parts, or {format, parts}). */
 function extractTextFromMemoryContent(content: unknown): string {
@@ -96,8 +117,8 @@ function extractTextParts(parts: unknown[]): string {
 async function getRecentMessages(
 	context: OrchestrationContext,
 	count: number,
-): Promise<FormattedMessage[]> {
-	const messages: FormattedMessage[] = [];
+): Promise<PlannerHandoffInput['recentMessages']> {
+	const messages: PlannerHandoffInput['recentMessages'] = [];
 
 	// Retrieve previously-saved messages from memory
 	if (context.memory) {
@@ -109,9 +130,9 @@ async function getRecentMessages(
 
 			for (const m of result.messages) {
 				const role = m.role as string;
-				const content = extractTextFromMemoryContent(m.content);
-				if ((role === 'user' || role === 'assistant') && content.length > 0) {
-					messages.push({ role, content });
+				const text = extractTextFromMemoryContent(m.content);
+				if ((role === 'user' || role === 'assistant') && text.length > 0) {
+					messages.push({ role, text });
 				}
 			}
 		} catch {
@@ -121,7 +142,7 @@ async function getRecentMessages(
 
 	// Always append the current in-flight user message (not yet saved to memory)
 	if (context.currentUserMessage) {
-		messages.push({ role: 'user', content: context.currentUserMessage });
+		messages.push({ role: 'user', text: context.currentUserMessage });
 	}
 
 	return messages;
@@ -268,12 +289,20 @@ export function createPlanWithAgentTool(context: OrchestrationContext) {
 
 			// ── Retrieve conversation history ─────────────────────────────
 			const messages = await getRecentMessages(context, MESSAGE_HISTORY_COUNT);
-			const briefing = formatMessagesForBriefing(messages, input.guidance, context.timeZone);
 
 			// ── IDs & events ──────────────────────────────────────────────
 			const subAgentId = `agent-planner-${nanoid(6)}`;
+			const briefing = await renderHandoff(
+				{
+					taskKey: `planner:${subAgentId}`,
+					kind: 'planner',
+					input: { recentMessages: messages, guidance: input.guidance, timeZone: context.timeZone },
+				},
+				context,
+				plannerRenderers,
+			);
 			const subtitle =
-				input.guidance ?? messages.find((m) => m.role === 'user')?.content ?? 'Planning...';
+				input.guidance ?? messages.find((m) => m.role === 'user')?.text ?? 'Planning...';
 
 			context.eventBus.publish(context.threadId, {
 				type: 'agent-spawned',

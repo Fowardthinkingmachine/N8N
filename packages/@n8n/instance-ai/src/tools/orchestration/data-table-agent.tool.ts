@@ -19,8 +19,8 @@ import {
 	traceSubAgentTools,
 	withTraceContextActor,
 } from './tracing-utils';
+import { renderHandoff, type HandoffRenderers, type SubAgentHandoff } from '../../agent/handoff';
 import { registerWithMastra } from '../../agent/register-with-mastra';
-import { buildSubAgentBriefing } from '../../agent/sub-agent-briefing';
 import { MAX_STEPS } from '../../constants/max-steps';
 import { createLlmStepTraceHooks } from '../../runtime/resumable-stream-executor';
 import { consumeStreamWithHitl } from '../../stream/consume-with-hitl';
@@ -34,12 +34,19 @@ import type { OrchestrationContext } from '../../types';
 
 const DATA_TABLE_TOOL_NAME = 'data-tables';
 
+const dataTableRenderers: HandoffRenderers<
+	Extract<SubAgentHandoff, { kind: 'manage-data-tables' }>
+> = {
+	buildTaskBlock: (h) => h.input.goal,
+};
+
 export interface StartDataTableAgentInput {
 	task: string;
 	conversationContext?: string;
 	taskId?: string;
 	agentId?: string;
 	plannedTaskId?: string;
+	handoff?: Extract<SubAgentHandoff, { kind: 'manage-data-tables' }>;
 }
 
 export interface StartedBackgroundAgentTask {
@@ -71,6 +78,15 @@ export async function startDataTableAgentTask(
 
 	const subAgentId = input.agentId ?? `agent-datatable-${nanoid(6)}`;
 	const taskId = input.taskId ?? `datatable-${nanoid(8)}`;
+	const handoff: Extract<SubAgentHandoff, { kind: 'manage-data-tables' }> = input.handoff ?? {
+		taskKey: `datatable:${taskId}`,
+		kind: 'manage-data-tables',
+		input: {
+			goal: input.task,
+			conversationContext: input.conversationContext,
+		},
+	};
+	const dataTableInput = handoff.input;
 
 	const traceContext = await createDetachedSubAgentTracing(context, {
 		agentId: subAgentId,
@@ -79,8 +95,8 @@ export async function startDataTableAgentTask(
 		taskId,
 		plannedTaskId: input.plannedTaskId,
 		inputs: {
-			task: input.task,
-			conversationContext: input.conversationContext,
+			task: dataTableInput.goal,
+			conversationContext: dataTableInput.conversationContext,
 		},
 	});
 	const tracedDataTableTools = traceSubAgentTools(context, dataTableTools, 'data-table-manager');
@@ -121,11 +137,7 @@ export async function startDataTableAgentTask(
 
 				registerWithMastra(subAgentId, subAgent, context.storage);
 
-				const briefing = await buildSubAgentBriefing({
-					task: input.task,
-					conversationContext: input.conversationContext,
-					runningTasks: context.getRunningTaskSummaries?.(),
-				});
+				const briefing = await renderHandoff(handoff, context, dataTableRenderers);
 
 				const traceParent = getTraceParentRun();
 				return await withTraceParentContext(traceParent, async () => {
@@ -191,8 +203,8 @@ export async function startDataTableAgentTask(
 			taskId,
 			kind: 'data-table',
 			title: 'Managing data table',
-			subtitle: truncateLabel(input.task),
-			goal: input.task,
+			subtitle: truncateLabel(dataTableInput.goal),
+			goal: dataTableInput.goal,
 			targetResource: { type: 'data-table' as const },
 		},
 	});

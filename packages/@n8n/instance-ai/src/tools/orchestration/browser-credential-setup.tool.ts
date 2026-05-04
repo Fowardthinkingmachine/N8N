@@ -13,6 +13,12 @@ import {
 	traceSubAgentTools,
 	withTraceRun,
 } from './tracing-utils';
+import {
+	renderHandoff,
+	type BrowserCredHandoffInput,
+	type HandoffRenderers,
+	type SubAgentHandoff,
+} from '../../agent/handoff';
 import { registerWithMastra } from '../../agent/register-with-mastra';
 import { MAX_STEPS } from '../../constants/max-steps';
 import {
@@ -30,7 +36,48 @@ import { createToolsFromLocalMcpServer } from '../filesystem/create-tools-from-m
 import { createResearchTool } from '../research.tool';
 import { createAskUserTool } from '../shared/ask-user.tool';
 
-export { buildBrowserAgentPrompt, type BrowserToolSource } from './browser-credential-setup.prompt';
+function renderBrowserCredTask(input: BrowserCredHandoffInput): string {
+	const docsLine = input.docsUrl
+		? `**Documentation:** ${input.docsUrl}`
+		: '**Documentation:** No URL available — use `research` (action: web-search) to find setup instructions.';
+
+	let fieldsSection = '';
+	if (input.requiredFields && input.requiredFields.length > 0) {
+		const fieldLines = input.requiredFields.map((f) => {
+			const req = f.required ? ' [REQUIRED]' : '';
+			const desc = f.description ? ': ' + f.description : '';
+			return `- ${f.displayName} (${f.name})${req}${desc}`;
+		});
+		fieldsSection = `\n### Required Fields\n${fieldLines.join('\n')}`;
+	}
+
+	const isOAuth = input.credentialType.toLowerCase().includes('oauth');
+	const oauthSection =
+		isOAuth && input.oauth2CallbackUrl
+			? `\n### OAuth Redirect URL\n${input.oauth2CallbackUrl}\n` +
+				'Paste this into the "Authorized redirect URIs" field. ' +
+				'Do NOT navigate to the n8n instance to find it — use this URL directly.'
+			: '';
+
+	return [
+		`## Credential Setup: ${input.credentialType}`,
+		'',
+		docsLine,
+		fieldsSection,
+		oauthSection,
+		'',
+		'### Completion Criteria',
+		'Done ONLY when all required values are visible on screen or downloaded, and you have called `pause-for-user` telling the user where to find them and to enter them privately in n8n.',
+	]
+		.filter(Boolean)
+		.join('\n');
+}
+
+const browserCredRenderers: HandoffRenderers<
+	Extract<SubAgentHandoff, { kind: 'browser-credential-setup' }>
+> = {
+	buildTaskBlock: (h) => renderBrowserCredTask(h.input),
+};
 
 function createPauseForUserTool() {
 	return createTool({
@@ -221,48 +268,20 @@ export function createBrowserCredentialSetupTool(context: OrchestrationContext) 
 
 					registerWithMastra(subAgentId, subAgent, context.storage);
 
-					// Build the briefing
-					const docsLine = input.docsUrl
-						? `**Documentation:** ${input.docsUrl}`
-						: '**Documentation:** No URL available — use `research` (action: web-search) to find setup instructions.';
-
-					let fieldsSection = '';
-					if (input.requiredFields && input.requiredFields.length > 0) {
-						const fieldLines = input.requiredFields.map(
-							(f: {
-								name: string;
-								displayName: string;
-								type: string;
-								required: boolean;
-								description?: string;
-							}) =>
-								`- ${f.displayName} (${f.name})${f.required ? ' [REQUIRED]' : ''}${f.description ? ': ' + f.description : ''}`,
-						);
-						fieldsSection = `\n### Required Fields\n${fieldLines.join('\n')}`;
-					}
-
-					// For OAuth2 credentials, include the redirect URL so the agent can
-					// paste it directly into the "Authorized redirect URIs" field
-					const isOAuth = input.credentialType.toLowerCase().includes('oauth');
-					const oauthSection =
-						isOAuth && context.oauth2CallbackUrl
-							? `\n### OAuth Redirect URL\n${context.oauth2CallbackUrl}\n` +
-								'Paste this into the "Authorized redirect URIs" field. ' +
-								'Do NOT navigate to the n8n instance to find it — use this URL directly.'
-							: '';
-
-					const briefing = [
-						`## Credential Setup: ${input.credentialType}`,
-						'',
-						docsLine,
-						fieldsSection,
-						oauthSection,
-						'',
-						'### Completion Criteria',
-						'Done ONLY when all required values are visible on screen or downloaded, and you have called `pause-for-user` telling the user where to find them and to enter them privately in n8n.',
-					]
-						.filter(Boolean)
-						.join('\n');
+					const briefing = await renderHandoff(
+						{
+							taskKey: `browser-cred:${subAgentId}`,
+							kind: 'browser-credential-setup',
+							input: {
+								credentialType: input.credentialType,
+								docsUrl: input.docsUrl,
+								requiredFields: input.requiredFields,
+								oauth2CallbackUrl: context.oauth2CallbackUrl,
+							},
+						},
+						context,
+						browserCredRenderers,
+					);
 
 					const traceParent = getTraceParentRun();
 					return await withTraceParentContext(traceParent, async () => {
