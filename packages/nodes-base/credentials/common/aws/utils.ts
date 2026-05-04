@@ -19,6 +19,8 @@ import {
 	type AwsSecurityHeaders,
 } from './types';
 import { sign } from 'aws4';
+import { getProxyForUrl } from 'proxy-from-env';
+import { ProxyAgent } from 'undici';
 
 import { getSystemCredentials } from './system-credentials-utils';
 
@@ -242,6 +244,16 @@ export async function assumeRole(
 	secretAccessKey: string;
 	sessionToken: string;
 }> {
+	if (!credentials.roleArn || credentials.roleArn.trim() === '') {
+		throw new ApplicationError('Role ARN is required when assuming a role.');
+	}
+	if (!credentials.externalId || credentials.externalId.trim() === '') {
+		throw new ApplicationError('External ID is required when assuming a role.');
+	}
+	if (!credentials.roleSessionName || credentials.roleSessionName.trim() === '') {
+		throw new ApplicationError('Role Session Name is required when assuming a role.');
+	}
+
 	let stsCallCredentials: { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
 
 	const useSystemCredentialsForRole = credentials.useSystemCredentialsForRole ?? false;
@@ -316,10 +328,14 @@ export async function assumeRole(
 		throw new ApplicationError('Failed to sign STS request');
 	}
 
+	const proxyUrl = getProxyForUrl(stsEndpoint);
+	const dispatcher = proxyUrl ? new ProxyAgent(proxyUrl) : undefined;
 	const response = await fetch(stsEndpoint, {
 		method: 'POST',
 		headers: signOpts.headers as Record<string, string>,
 		body: bodyContent,
+		// @ts-expect-error undici dispatcher option is not in standard fetch types
+		dispatcher,
 	});
 
 	if (!response.ok) {
