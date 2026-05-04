@@ -13,6 +13,8 @@ import { Logger } from '@n8n/backend-common';
 import { ExternalHooks } from '@/external-hooks';
 import type { ICredentialDataDecryptedObject } from 'n8n-workflow';
 
+const OPENAI_OAUTH2_CREDENTIAL_TYPE = 'openAiOAuth2Api';
+
 @RestController('/oauth2-credential')
 export class OAuth2CredentialController {
 	constructor(
@@ -26,12 +28,24 @@ export class OAuth2CredentialController {
 	async getAuthUri(req: OAuthRequest.OAuth2Credential.Auth): Promise<string> {
 		const credential = await this.oauthService.getCredential(req);
 
+		if (credential.type === OPENAI_OAUTH2_CREDENTIAL_TYPE) {
+			return this.getOpenAiDeviceAuthUrl(credential.id);
+		}
+
 		const uri = await this.oauthService.generateAOauth2AuthUri(credential, {
 			cid: credential.id,
 			origin: 'static-credential',
 			userId: req.user.id,
 		});
 		return uri;
+	}
+
+	private getOpenAiDeviceAuthUrl(credentialId: string): string {
+		const restUrl = this.oauthService
+			.getBaseUrl(OauthVersion.V2)
+			.replace(/\/oauth2-credential$/, '');
+
+		return `${restUrl}/openai-oauth2-credential/device-auth?id=${encodeURIComponent(credentialId)}`;
 	}
 
 	/** Verify and store app code. Generate access tokens and store for respective credential */

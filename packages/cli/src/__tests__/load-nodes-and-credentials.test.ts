@@ -232,6 +232,19 @@ describe('LoadNodesAndCredentials', () => {
 			expect(result).toBe(true);
 		});
 
+		it('should return false when credential skips HTTP Request domain restrictions', () => {
+			const credential = {
+				name: 'testCredential',
+				displayName: 'Test Credential',
+				extends: ['oAuth2Api'],
+				__skipHttpRequestDomainRestrictions: true,
+				properties: [],
+			};
+
+			const result = (instance as any).shouldAddDomainRestrictions(credential);
+			expect(result).toBe(false);
+		});
+
 		it('should return true for credentials extending oAuth1Api', () => {
 			const credential = {
 				name: 'testCredential',
@@ -604,7 +617,6 @@ describe('LoadNodesAndCredentials', () => {
 
 			await instance.setupHotReload();
 
-			console.log(subscribe);
 			expect(subscribe).toHaveBeenCalledTimes(2);
 			expect(subscribe).toHaveBeenCalledWith('/some/custom/path', expect.any(Function), {
 				ignore: ['**/node_modules/**/node_modules/**'],
