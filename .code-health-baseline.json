@@ -1,7 +1,7 @@
 {
 	"version": 1,
 	"generated": "2026-04-23T08:42:21.615Z",
-	"totalViolations": 102,
+	"totalViolations": 101,
 	"violations": {
 		"packages/@n8n/agents/package.json": [
 			{
@@ -179,14 +179,6 @@
 				"line": 290,
 				"message": "pdf-parse appears in 2 packages with 2 different versions — add to pnpm-workspace.yaml catalog",
 				"hash": "0c7d44a9c2e4"
-			}
-		],
-		"packages/testing/janitor/package.json": [
-			{
-				"rule": "catalog-violations",
-				"line": 39,
-				"message": "ts-morph@>=20.0.0 should use \"catalog:\" (exists in pnpm-workspace.yaml)",
-				"hash": "4a2907301983"
 			}
 		],
 		"packages/frontend/@n8n/chat/package.json": [
