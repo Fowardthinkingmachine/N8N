@@ -177,6 +177,47 @@ export class N8nClient {
 		return result.data;
 	}
 
+	/**
+	 * Delete a thread (and its memory + run state).
+	 * DELETE /rest/instance-ai/threads/:threadId
+	 */
+	async deleteThread(threadId: string): Promise<void> {
+		await this.fetch(`/rest/instance-ai/threads/${threadId}`, { method: 'DELETE' });
+	}
+
+	// -- Computer-use gateway (pairing + status) -----------------------------
+
+	/**
+	 * Generate a one-shot pairing token for the local computer-use daemon.
+	 * POST /rest/instance-ai/gateway/create-link
+	 */
+	async createGatewayLink(): Promise<{ token: string; command: string }> {
+		const result = (await this.fetch('/rest/instance-ai/gateway/create-link', {
+			method: 'POST',
+		})) as { data: { token: string; command: string } };
+		return result.data;
+	}
+
+	/**
+	 * Read the local gateway status. The daemon flips this to `connected: true`
+	 * once it has registered its capabilities.
+	 * GET /rest/instance-ai/gateway/status
+	 */
+	async getGatewayStatus(): Promise<{
+		connected: boolean;
+		directory: string | null;
+		toolCategories: Array<{ name: string; enabled: boolean }>;
+	}> {
+		const result = (await this.fetch('/rest/instance-ai/gateway/status')) as {
+			data: {
+				connected: boolean;
+				directory: string | null;
+				toolCategories: Array<{ name: string; enabled: boolean }>;
+			};
+		};
+		return result.data;
+	}
+
 	// -- REST API (verification helpers) -------------------------------------
 
 	/**
@@ -186,6 +227,32 @@ export class N8nClient {
 	async listWorkflows(): Promise<WorkflowListItem[]> {
 		const result = (await this.fetch('/rest/workflows')) as { data: WorkflowListItem[] };
 		return result.data;
+	}
+
+	/** List all workflow IDs visible to the authenticated user. */
+	async listWorkflowIds(): Promise<string[]> {
+		const workflows = await this.listWorkflows();
+		return workflows.map((w) => w.id);
+	}
+
+	/**
+	 * Create a workflow from a JSON definition.
+	 * POST /rest/workflows
+	 */
+	async createWorkflow(definition: Record<string, unknown>): Promise<{ id: string }> {
+		const result = (await this.fetch('/rest/workflows', {
+			method: 'POST',
+			body: definition,
+		})) as { data: { id: string } };
+		return { id: result.data.id };
+	}
+
+	/** List all credential IDs visible to the authenticated user. */
+	async listCredentialIds(): Promise<string[]> {
+		const result = (await this.fetch('/rest/credentials')) as {
+			data: Array<{ id: string }>;
+		};
+		return Array.isArray(result.data) ? result.data.map((c) => c.id) : [];
 	}
 
 	/**
@@ -354,17 +421,16 @@ export class N8nClient {
 
 	/**
 	 * Get the personal project ID for the authenticated user.
-	 * GET /rest/me  → user.personalProjectId (or similar)
+	 * GET /rest/projects/personal
 	 */
 	async getPersonalProjectId(): Promise<string> {
-		const result = (await this.fetch('/rest/me')) as {
-			data: { personalProjectId?: string; defaultPersonalProjectId?: string };
+		const result = (await this.fetch('/rest/projects/personal')) as {
+			data: { id: string };
 		};
-		const projectId = result.data.personalProjectId ?? result.data.defaultPersonalProjectId ?? '';
-		if (!projectId) {
+		if (!result.data?.id) {
 			throw new Error('Could not determine personal project ID');
 		}
-		return projectId;
+		return result.data.id;
 	}
 
 	/**
@@ -376,6 +442,12 @@ export class N8nClient {
 			data: Array<{ id: string; name: string }>;
 		};
 		return Array.isArray(result.data) ? result.data : [];
+	}
+
+	/** List data table IDs for a project. */
+	async listDataTableIds(projectId: string): Promise<string[]> {
+		const dataTables = await this.listDataTables(projectId);
+		return dataTables.map((dt) => dt.id);
 	}
 
 	/**

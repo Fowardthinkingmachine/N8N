@@ -11,7 +11,8 @@
     "lint": "eslint . --quiet",
     "lint:fix": "eslint . --fix",
     "eval:instance-ai": "tsx evaluations/cli/index.ts",
-    "eval:subagent": "tsx evaluations/subagent/cli.ts"
+    "eval:subagent": "tsx evaluations/subagent/cli.ts",
+    "eval:computer-use": "tsx evaluations/computer-use/cli.ts"
   },
   "main": "dist/index.js",
   "module": "src/index.ts",
