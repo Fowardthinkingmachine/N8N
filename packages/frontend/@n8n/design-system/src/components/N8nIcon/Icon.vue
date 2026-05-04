@@ -1,15 +1,17 @@
 <script lang="ts" setup>
-import { computed, shallowRef, useCssModule, watch } from 'vue';
+import { computed, ref, shallowRef, useCssModule, watch } from 'vue';
 
 import { deprecatedIconSet, updatedIconSet } from './icons';
 import type { IconName, NodeIconName } from './icons';
+import { loadLucideIconBody } from './lucideIconLoader';
 import type { nodeIconSet as NodeIconSetType } from './node-icons';
+import { vSvgContent } from './svgContentDirective';
 import type { IconSize, IconColor } from '../../types/icon';
 
 interface IconProps {
-	// component supports both deprecated and updated icon set to support project icons
-	// but only allow new icon names to be used in the future
-	icon: IconName | NodeIconName;
+	// component supports both deprecated and updated icon set to support project icons,
+	// node icons (lazy-loaded via `node:` prefix), and any Lucide icon name (rendered via fallback SVG)
+	icon: IconName | NodeIconName | (string & {});
 	size?: IconSize | number;
 	spin?: boolean;
 	color?: IconColor;
@@ -90,6 +92,14 @@ const styles = computed(() => {
 
 const nodeIconSetRef = shallowRef<typeof NodeIconSetType | null>(null);
 
+const resolvedComponent = computed(
+	() =>
+		nodeIconSetRef.value?.[props.icon as keyof typeof NodeIconSetType] ??
+		updatedIconSet[props.icon as keyof typeof updatedIconSet] ??
+		deprecatedIconSet[props.icon as keyof typeof deprecatedIconSet] ??
+		null,
+);
+
 watch(
 	() => props.icon,
 	async (icon) => {
@@ -101,11 +111,30 @@ watch(
 	{ immediate: true },
 );
 
-const resolvedComponent = computed(
-	() =>
-		nodeIconSetRef.value?.[props.icon as keyof typeof NodeIconSetType] ??
-		updatedIconSet[props.icon as keyof typeof updatedIconSet] ??
-		deprecatedIconSet[props.icon as keyof typeof deprecatedIconSet],
+const fallbackBody = ref<string | null>(null);
+let fallbackRequestId = 0;
+
+watch(
+	() => [props.icon, resolvedComponent.value] as const,
+	async ([iconName, resolvedIcon]) => {
+		const requestId = ++fallbackRequestId;
+		if (resolvedIcon) {
+			fallbackBody.value = null;
+			return;
+		}
+
+		try {
+			const body = await loadLucideIconBody(iconName);
+			if (requestId === fallbackRequestId) {
+				fallbackBody.value = body;
+			}
+		} catch {
+			if (requestId === fallbackRequestId) {
+				fallbackBody.value = null;
+			}
+		}
+	},
+	{ immediate: true },
 );
 </script>
 
@@ -121,10 +150,31 @@ const resolvedComponent = computed(
 		:width="size.width"
 		:data-icon="props.icon"
 		:style="styles"
+	/><svg
+		v-else-if="fallbackBody"
+		xmlns="http://www.w3.org/2000/svg"
+		viewBox="0 0 24 24"
+		:class="[...classes, $style.fallbackIcon]"
+		:height="size.height"
+		:width="size.width"
+		fill="none"
+		stroke="currentColor"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+		aria-hidden="true"
+		focusable="false"
+		role="img"
+		:data-icon="props.icon"
+		:style="styles"
+		v-svg-content="fallbackBody"
 	/>
 </template>
 
 <style lang="scss" module>
+.fallbackIcon {
+	stroke-width: 1.5;
+}
+
 .strokeWidth {
 	rect,
 	path {
